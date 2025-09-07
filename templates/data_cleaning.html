@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>数据清洗 - 数据清洗系统</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/date-fns@2.29.3/index.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@2.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+    <style>
+        .card-header {
+            background-color: #f8f9fa;
+            border-bottom: 2px solid #dee2e6;
+        }
+        .parameter-card {
+            min-height: 400px;
+        }
+        .chart-container {
+            position: relative;
+            height: 400px;
+            margin-bottom: 20px;
+        }
+        .progress-container {
+            margin: 10px 0;
+        }
+        .method-progress {
+            margin-bottom: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container-fluid">
+        <div class="row">
+            <div class="col-12">
+                <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+                    <div class="container-fluid">
+                        <a class="navbar-brand" href="/">数据清洗系统</a>
+                        <div class="navbar-nav">
+                            <a class="nav-link" href="/">数据导入</a>
+                            <a class="nav-link" href="/visualization">数据可视化</a>
+                            <a class="nav-link" href="/anomaly_detection">异常检测</a>
+                            <a class="nav-link active" href="/data_cleaning">数据清洗</a>
+                        </div>
+                    </div>
+                </nav>
+            </div>
+        </div>
+
+        <div class="row mt-4">
+            <div class="col-12">
+                <h2>数据清洗</h2>
+                <p class="text-muted">对时间序列数据进行清洗，修复异常点和段</p>
+            </div>
+        </div>
+
+        <div class="row">
+            <!-- 参数设置面板 -->
+            <div class="col-lg-4">
+                <div class="card parameter-card">
+                    <div class="card-header">
+                        <h5 class="mb-0">清洗参数设置</h5>
+                    </div>
+                    <div class="card-body">
+                        <!-- 设备选择 -->
+                        <div class="mb-3">
+                            <label class="form-label">选择设备:</label>
+                            <select class="form-select" id="deviceSelect">
+                                <option value="">请选择设备...</option>
+                            </select>
+                            <button type="button" class="btn btn-sm btn-outline-primary mt-2" onclick="loadDevices()">刷新设备列表</button>
+                        </div>
+
+                        <!-- 数据块大小 -->
+                        <div class="mb-3">
+                            <label for="chunkSize" class="form-label">数据块大小:</label>
+                            <input type="number" class="form-control" id="chunkSize" value="5000" min="1000" max="20000" step="1000">
+                            <div class="form-text">每次处理的数据点数，建议1000-20000</div>
+                        </div>
+
+                        <!-- 滑动窗口大小 -->
+                        <div class="mb-3">
+                            <label for="windowSize" class="form-label">滑动窗口大小:</label>
+                            <input type="range" class="form-range" id="windowSize" min="5" max="50" value="10" oninput="updateRangeValue('windowSize', 'windowSizeValue')">
+                            <div class="text-muted small">当前值: <span id="windowSizeValue">10</span></div>
+                        </div>
+
+                        <!-- 多项式拟合阶数 -->
+                        <div class="mb-3">
+                            <label for="polynomialDegree" class="form-label">多项式拟合阶数:</label>
+                            <input type="range" class="form-range" id="polynomialDegree" min="1" max="5" value="2" oninput="updateRangeValue('polynomialDegree', 'polynomialDegreeValue')">
+                            <div class="text-muted small">当前值: <span id="polynomialDegreeValue">2</span></div>
+                        </div>
+
+                        <!-- 清洗按钮 -->
+                        <div class="d-grid">
+                            <button type="button" class="btn btn-primary" onclick="startDataCleaning()" id="cleanBtn">开始数据清洗</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 结果显示面板 -->
+            <div class="col-lg-8">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0">清洗进度与结果</h5>
+                    </div>
+                    <div class="card-body">
+                        <!-- 总体进度 -->
+                        <div id="overallProgressContainer" class="progress-container" style="display: none;">
+                            <h6>总体进度</h6>
+                            <div class="progress mb-2">
+                                <div id="overallProgressBar" class="progress-bar" role="progressbar" style="width: 0%">0%</div>
+                            </div>
+                            <div id="overallProgressText" class="text-center small text-muted">准备中...</div>
+                        </div>
+
+                        <!-- 结果可视化控制 -->
+                        <div id="visualizationControls" class="mt-4" style="display: none;">
+                            <h6>结果可视化</h6>
+                            
+                            <!-- 显示窗口大小设置 -->
+                            <div class="mb-3">
+                                <label for="viewWindowSize" class="form-label">显示窗口大小:</label>
+                                <input type="number" class="form-control" id="viewWindowSize" value="1000" min="100" step="100" onchange="updateVisualization()">
+                            </div>
+
+                            <!-- 窗口位置滑动条 -->
+                            <div class="mb-3">
+                                <label for="viewWindowPosition" class="form-label">窗口位置:</label>
+                                <input type="range" class="form-range" id="viewWindowPosition" min="0" max="100" value="0" step="1" oninput="updateWindowPosition()">
+                                <div class="text-muted small">
+                                    <span>开始</span>
+                                    <span class="float-end">结束</span>
+                                </div>
+                                <div class="text-center mt-1">
+                                    <small class="text-muted">位置: <span id="viewWindowPositionValue">0%</span></small>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 检测结果图表容器 -->
+                        <div id="chartsContainer"></div>
+
+                        <!-- 统计信息 -->
+                        <div id="statisticsContainer" class="mt-4" style="display: none;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let currentDevice = null;
+        let cleaningInProgress = false;
+        let totalDataPoints = 0;
+        let currentChart = null;
+        let progressMonitorInterval = null;
+
+        // 页面加载时初始化
+        document.addEventListener('DOMContentLoaded', function() {
+            loadDevices();
+        });
+
+        // 更新范围输入值显示
+        function updateRangeValue(inputId, valueId) {
+            const input = document.getElementById(inputId);
+            const valueSpan = document.getElementById(valueId);
+            valueSpan.textContent = input.value;
+        }
+
+        // 更新窗口位置显示
+        function updateWindowPosition() {
+            const position = document.getElementById('viewWindowPosition').value;
+            document.getElementById('viewWindowPositionValue').textContent = position + '%';
+            updateVisualization();
+        }
+
+        // 加载设备列表
+        function loadDevices() {
+            fetch('/get_devices')
+                .then(response => response.json())
+                .then(data => {
+                    const select = document.getElementById('deviceSelect');
+                    select.innerHTML = '<option value="">请选择设备...</option>';
+                    
+                    if (data.success && data.devices.length > 0) {
+                        data.devices.forEach(device => {
+                            const option = document.createElement('option');
+                            option.value = device.name;
+                            option.textContent = device.name;
+                            select.appendChild(option);
+                        });
+                    } else {
+                        const option = document.createElement('option');
+                        option.textContent = '没有找到设备';
+                        option.disabled = true;
+                        select.appendChild(option);
+                    }
+                })
+                .catch(error => {
+                    console.error('加载设备列表失败:', error);
+                });
+        }
+
+        // 开始数据清洗
+        function startDataCleaning() {
+            const device = document.getElementById('deviceSelect').value;
+            if (!device) {
+                alert('请选择设备');
+                return;
+            }
+
+            if (cleaningInProgress) {
+                alert('清洗正在进行中，请稍候...');
+                return;
+            }
+
+            currentDevice = device;
+            cleaningInProgress = true;
+            
+            const cleanBtn = document.getElementById('cleanBtn');
+            cleanBtn.disabled = true;
+            cleanBtn.textContent = '清洗中...';
+
+            // 显示进度容器
+            document.getElementById('overallProgressContainer').style.display = 'block';
+
+            const params = {
+                device: device,
+                chunk_size: parseInt(document.getElementById('chunkSize').value),
+                window_size: parseInt(document.getElementById('windowSize').value),
+                polynomial_degree: parseInt(document.getElementById('polynomialDegree').value)
+            };
+
+            // 启动清洗
+            fetch('/start_data_cleaning', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(params)
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    totalDataPoints = data.total_data_points;
+                    // 开始监控进度
+                    monitorCleaningProgress();
+                } else {
+                    alert('启动清洗失败: ' + data.error);
+                    resetCleaningState();
+                }
+            })
+            .catch(error => {
+                console.error('启动清洗失败:', error);
+                alert('启动清洗失败: ' + error.message);
+                resetCleaningState();
+            });
+        }
+
+        // 监控清洗进度
+        function monitorCleaningProgress() {
+            if (progressMonitorInterval) {
+                clearInterval(progressMonitorInterval);
+            }
+            
+            progressMonitorInterval = setInterval(() => {
+                fetch('/get_cleaning_progress')
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            updateProgressDisplay(data.progress);
+                            
+                            if (data.progress.overall_completed || !data.progress.is_running) {
+                                clearInterval(progressMonitorInterval);
+                                progressMonitorInterval = null;
+                                onCleaningCompleted();
+                            }
+                        }
+                    })
+                    .catch(error => {
+                        console.error('获取进度失败:', error);
+                        clearInterval(progressMonitorInterval);
+                        progressMonitorInterval = null;
+                        resetCleaningState();
+                    });
+            }, 1000);
+        }
+
+        // 更新进度显示
+        function updateProgressDisplay(progress) {
+            const overallPercent = Math.round(progress.overall_progress);
+            document.getElementById('overallProgressBar').style.width = overallPercent + '%';
+            document.getElementById('overallProgressBar').textContent = overallPercent + '%';
+            document.getElementById('overallProgressText').textContent = progress.overall_status;
+        }
+
+        // 清洗完成处理
+        function onCleaningCompleted() {
+            resetCleaningState();
+            document.getElementById('visualizationControls').style.display = 'block';
+            updateVisualization();
+            showStatistics();
+        }
+
+        // 重置清洗状态
+        function resetCleaningState() {
+            cleaningInProgress = false;
+            const cleanBtn = document.getElementById('cleanBtn');
+            cleanBtn.disabled = false;
+            cleanBtn.textContent = '开始数据清洗';
+            
+            if (progressMonitorInterval) {
+                clearInterval(progressMonitorInterval);
+                progressMonitorInterval = null;
+            }
+        }
+
+        // 更新可视化
+        function updateVisualization() {
+            if (!currentDevice) return;
+
+            const windowSize = parseInt(document.getElementById('viewWindowSize').value);
+            const position = parseInt(document.getElementById('viewWindowPosition').value);
+
+            const windowStart = Math.floor((totalDataPoints * position) / 100);
+
+            fetch('/get_cleaning_comparison', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    device: currentDevice,
+                    window_start: windowStart,
+                    window_size: windowSize
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    displayResultChart(data.result);
+                    // 显示图例说明
+                    showChartLegend();
+                } else {
+                    console.error('获取清洗对比数据失败:', data.error);
+                }
+            })
+            .catch(error => {
+                console.error('获取清洗对比数据失败:', error);
+            });
+        }
+
+        // 显示结果图表
+        function displayResultChart(result) {
+            const chartsContainer = document.getElementById('chartsContainer');
+            chartsContainer.innerHTML = '';
+
+            const chartDiv = document.createElement('div');
+            chartDiv.innerHTML = `
+                <div class="mb-4">
+                    <div class="card">
+                        <div class="card-header">
+                            <h6 class="mb-0">${currentDevice} - 清洗前数据（异常点已标记）</h6>
+                        </div>
+                        <div class="card-body">
+                            <div class="chart-container" style="height: 300px;">
+                                <canvas id="originalChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <div class="card">
+                        <div class="card-header">
+                            <h6 class="mb-0">${currentDevice} - 清洗后数据</h6>
+                        </div>
+                        <div class="card-body">
+                            <div class="chart-container" style="height: 300px;">
+                                <canvas id="cleanedChart"></canvas>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            chartsContainer.appendChild(chartDiv);
+
+            // 创建清洗前数据图表
+            createOriginalChart('originalChart', result);
+            
+            // 创建清洗后数据图表
+            createCleanedChart('cleanedChart', result);
+        }
+
+        // 创建清洗前数据图表（带异常点标记）
+        function createOriginalChart(canvasId, result) {
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            
+            // 计算全局Y轴范围（包含原始数据和清洗后数据）
+            const yAxisRange = calculateGlobalYAxisRange(result);
+            
+            // 准备数据点 - 区分正常点和异常点
+            const normalPoints = [];
+            const anomalyPoints = [];
+
+            result.timestamps.forEach((timestamp, index) => {
+                const point = {
+                    x: new Date(timestamp),
+                    y: result.original_values[index]
+                };
+
+                const isAnomal = result.statistical_flags[index] === 1 || result.ml_flags[index] === 1;
+                if (isAnomal) {
+                    anomalyPoints.push(point);
+                } else {
+                    normalPoints.push(point);
+                }
+            });
+
+            // 创建完整的折线数据（包含所有点）
+            const allPoints = result.timestamps.map((timestamp, index) => ({
+                x: new Date(timestamp),
+                y: result.original_values[index]
+            }));
+
+            new Chart(ctx, {
+                type: 'scatter',
+                data: {
+                    datasets: [
+                        {
+                            label: '原始数据',
+                            data: allPoints,
+                            backgroundColor: 'transparent',
+                            borderColor: '#6c757d',
+                            pointRadius: 0,
+                            showLine: true,
+                            fill: false,
+                            tension: 0.1,
+                            pointHoverRadius: 0,
+                            borderWidth: 2
+                        },
+                        {
+                            label: '异常点',
+                            data: anomalyPoints,
+                            backgroundColor: '#dc3545',
+                            borderColor: '#dc3545',
+                            pointRadius: 4,
+                            showLine: false,
+                            pointHoverRadius: 6,
+                            pointBorderWidth: 1,
+                            pointBorderColor: '#ffffff'
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'nearest',
+                        axis: 'x',
+                        intersect: false
+                    },
+                    scales: {
+                        x: {
+                            type: 'time',
+                            time: {
+                                displayFormats: {
+                                    minute: 'HH:mm',
+                                    hour: 'HH:mm',
+                                    day: 'MM-DD'
+                                }
+                            },
+                            title: {
+                                display: true,
+                                text: '时间'
+                            }
+                        },
+                        y: {
+                            min: yAxisRange.min,
+                            max: yAxisRange.max,
+                            title: {
+                                display: true,
+                                text: '数值'
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'top'
+                        },
+                        tooltip: {
+                            callbacks: {
+                                title: function(context) {
+                                    return new Date(context[0].parsed.x).toLocaleString('zh-CN');
+                                },
+                                label: function(context) {
+                                    const isAnomaly = context.datasetIndex === 1;
+                                    const prefix = isAnomaly ? '异常点' : '原始数据';
+                                    return `${prefix}: ${context.parsed.y.toFixed(3)}`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // 创建清洗后数据图表（纯折线）
+        function createCleanedChart(canvasId, result) {
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            
+            // 计算全局Y轴范围（与清洗前图表保持一致）
+            const yAxisRange = calculateGlobalYAxisRange(result);
+            
+            // 准备清洗后的数据点
+            const cleanedPoints = result.timestamps.map((timestamp, index) => ({
+                x: new Date(timestamp),
+                y: result.cleaned_values[index] !== null ? result.cleaned_values[index] : result.original_values[index]
+            }));
+
+            new Chart(ctx, {
+                type: 'line',
+                data: {
+                    datasets: [
+                        {
+                            label: '清洗后数据',
+                            data: cleanedPoints,
+                            backgroundColor: 'transparent',
+                            borderColor: '#198754',
+                            pointRadius: 0,
+                            fill: false,
+                            tension: 0.1,
+                            borderWidth: 2,
+                            pointHoverRadius: 4
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'nearest',
+                        axis: 'x',
+                        intersect: false
+                    },
+                    scales: {
+                        x: {
+                            type: 'time',
+                            time: {
+                                displayFormats: {
+                                    minute: 'HH:mm',
+                                    hour: 'HH:mm',
+                                    day: 'MM-DD'
+                                }
+                            },
+                            title: {
+                                display: true,
+                                text: '时间'
+                            }
+                        },
+                        y: {
+                            min: yAxisRange.min,
+                            max: yAxisRange.max,
+                            title: {
+                                display: true,
+                                text: '数值'
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'top'
+                        },
+                        tooltip: {
+                            callbacks: {
+                                title: function(context) {
+                                    return new Date(context[0].parsed.x).toLocaleString('zh-CN');
+                                },
+                                label: function(context) {
+                                    return `清洗后数据: ${context.parsed.y.toFixed(3)}`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // 计算全局Y轴范围
+        function calculateGlobalYAxisRange(result) {
+            let allValues = [...result.original_values];
+            
+            // 将清洗后的数据也包含在范围计算中
+            result.cleaned_values.forEach(value => {
+                if (value !== null && value !== undefined) {
+                    allValues.push(value);
+                }
+            });
+            
+            // 过滤掉无效值
+            allValues = allValues.filter(value => value !== null && value !== undefined && !isNaN(value));
+            
+            if (allValues.length === 0) {
+                return { min: 0, max: 100 };
+            }
+            
+            const minValue = Math.min(...allValues);
+            const maxValue = Math.max(...allValues);
+            
+            // 添加10%的缓冲区使图表更美观
+            const range = maxValue - minValue;
+            const buffer = range * 0.1;
+            
+            return {
+                min: minValue - buffer,
+                max: maxValue + buffer
+            };
+        }
+
+        // 显示统计信息
+        function showStatistics() {
+            fetch('/get_cleaning_statistics', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    device: currentDevice
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    displayStatistics(data.statistics);
+                } else {
+                    console.error('获取统计信息失败:', data.error);
+                }
+            })
+            .catch(error => {
+                console.error('获取统计信息失败:', error);
+            });
+        }
+
+        // 显示统计信息
+        function displayStatistics(stats) {
+            const container = document.getElementById('statisticsContainer');
+            container.style.display = 'block';
+
+            container.innerHTML = `
+                <div class="card">
+                    <div class="card-body">
+                        <h6 class="card-title">清洗统计结果</h6>
+                        <div class="row text-center">
+                            <div class="col-md-3">
+                                <div class="border rounded p-2">
+                                    <div class="h4 text-primary">${stats.total_points.toLocaleString()}</div>
+                                    <div class="small text-muted">总数据点</div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="border rounded p-2">
+                                    <div class="h4 text-danger">${stats.statistical_anomalies.toLocaleString()}</div>
+                                    <div class="small text-muted">统计方法异常</div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="border rounded p-2">
+                                    <div class="h4 text-info">${stats.ml_anomalies.toLocaleString()}</div>
+                                    <div class="small text-muted">机器学习异常</div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="border rounded p-2">
+                                    <div class="h4 text-success">${stats.cleaned_points.toLocaleString()}</div>
+                                    <div class="small text-muted">清洗后数据点</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mt-3 text-center">
+                            <small class="text-muted">
+                                清洗覆盖率: ${stats.cleaning_rate.toFixed(2)}% | 
+                                异常修复率: ${stats.total_points > 0 ? (((stats.statistical_anomalies + stats.ml_anomalies - stats.both_anomalies) / stats.total_points) * 100).toFixed(2) : 0}%
+                            </small>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // 显示图例说明
+        function showChartLegend() {
+            const visualizationControls = document.getElementById('visualizationControls');
+            
+            // 检查是否已经有图例，如果没有则添加
+            if (!document.getElementById('chartLegend')) {
+                const legendDiv = document.createElement('div');
+                legendDiv.id = 'chartLegend';
+                legendDiv.className = 'mb-3';
+                legendDiv.innerHTML = `
+                    <div class="alert alert-info">
+                        <h6 class="small mb-2">图表说明:</h6>
+                        <div class="row">
+                            <div class="col-md-6">
+                                <div class="d-flex align-items-center mb-2">
+                                    <div style="width: 20px; height: 3px; background-color: #6c757d; margin-right: 8px;"></div>
+                                    <span class="small">原始数据折线</span>
+                                </div>
+                                <div class="d-flex align-items-center">
+                                    <div style="width: 12px; height: 12px; background-color: #dc3545; border-radius: 50%; margin-right: 8px;"></div>
+                                    <span class="small">异常数据点</span>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="d-flex align-items-center">
+                                    <div style="width: 20px; height: 3px; background-color: #198754; margin-right: 8px;"></div>
+                                    <span class="small">清洗后数据折线</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mt-2">
+                            <small class="text-muted">
+                                <strong>注意：</strong>两个图表使用相同的纵轴范围，便于直观对比清洗前后的效果。
+                                上图显示清洗前的原始数据和标记的异常点，下图显示清洗后的数据效果。
+                            </small>
+                        </div>
+                    </div>
+                `;
+                
+                // 在窗口位置控制之后插入图例
+                const windowPositionControl = visualizationControls.querySelector('.mb-3:last-child');
+                visualizationControls.insertBefore(legendDiv, windowPositionControl.nextSibling);
+            }
+        }
+
+        // 页面卸载时清理资源
+        window.addEventListener('beforeunload', function() {
+            if (progressMonitorInterval) {
+                clearInterval(progressMonitorInterval);
+            }
+        });
+    </script>
+</body>
+</html>

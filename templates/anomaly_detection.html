@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>异常检测 - 数据清洗系统</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/date-fns@2.29.3/index.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@2.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+    <style>
+        .card-header {
+            background-color: #f8f9fa;
+            border-bottom: 2px solid #dee2e6;
+        }
+        .anomaly-statistical {
+            background-color: #ff6b6b !important;
+            border-color: #ff5252 !important;
+        }
+        .anomaly-ml {
+            background-color: #4ecdc4 !important;
+            border-color: #26a69a !important;
+        }
+        .anomaly-both {
+            background-color: #ffa726 !important;
+            border-color: #ff9800 !important;
+        }
+        .parameter-card {
+            min-height: 400px;
+        }
+        .chart-container {
+            position: relative;
+            height: 400px;
+            margin-bottom: 20px;
+        }
+        .progress-container {
+            margin: 10px 0;
+        }
+        .method-progress {
+            margin-bottom: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container-fluid">
+        <div class="row">
+            <div class="col-12">
+                <nav class="navbar navbar-expand-lg navbar-dark bg-dark">
+                    <div class="container-fluid">
+                        <a class="navbar-brand" href="/">数据清洗系统</a>
+                        <div class="navbar-nav">
+                            <a class="nav-link" href="/">数据导入</a>
+                            <a class="nav-link" href="/visualization">数据可视化</a>
+                            <a class="nav-link active" href="/anomaly_detection">异常检测</a>
+                            <a class="nav-link" href="/data_cleaning">数据清洗</a>
+                        </div>
+                    </div>
+                </nav>
+            </div>
+        </div>
+
+        <div class="row mt-4">
+            <div class="col-12">
+                <h2>全序列异常检测</h2>
+                <p class="text-muted">对完整时间序列进行分块异常检测，支持统计方法和机器学习方法并行处理</p>
+            </div>
+        </div>
+
+        <div class="row">
+            <!-- 参数设置面板 -->
+            <div class="col-lg-4">
+                <div class="card parameter-card">
+                    <div class="card-header">
+                        <h5 class="mb-0">检测参数设置</h5>
+                    </div>
+                    <div class="card-body">
+                        <!-- 设备选择 -->
+                        <div class="mb-3">
+                            <label class="form-label">选择设备:</label>
+                            <select class="form-select" id="deviceSelect">
+                                <option value="">请选择设备...</option>
+                            </select>
+                            <button type="button" class="btn btn-sm btn-outline-primary mt-2" onclick="loadDevices()">刷新设备列表</button>
+                        </div>
+
+                        <!-- 数据特征分析 -->
+                        <div class="mb-3">
+                            <button type="button" class="btn btn-outline-info btn-sm" onclick="analyzeDataCharacteristics()">分析数据特征</button>
+                            <div id="characteristicsResult" class="mt-2"></div>
+                        </div>
+
+                        <!-- 分块处理参数 -->
+                        <div class="mb-3">
+                            <label for="chunkSize" class="form-label">数据块大小:</label>
+                            <input type="number" class="form-control" id="chunkSize" value="5000" min="1000" max="20000" step="1000">
+                            <div class="form-text">每次处理的数据点数，建议1000-10000</div>
+                        </div>
+
+                        <!-- 检测参数 -->
+                        <div class="mb-3">
+                            <label for="windowSize" class="form-label">滑动窗口大小:</label>
+                            <input type="range" class="form-range" id="windowSize" min="20" max="1000" value="100" oninput="updateRangeValue('windowSize', 'windowSizeValue')">
+                            <div class="text-muted small">当前值: <span id="windowSizeValue">100</span></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="contamination" class="form-label">异常比例 (孤立森林):</label>
+                            <input type="range" class="form-range" id="contamination" min="0.01" max="0.5" step="0.01" value="0.1" oninput="updateRangeValue('contamination', 'contaminationValue')">
+                            <div class="text-muted small">当前值: <span id="contaminationValue">0.1</span></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="zThreshold" class="form-label">Z阈值 (统计方法):</label>
+                            <input type="range" class="form-range" id="zThreshold" min="1.0" max="5.0" step="0.1" value="3.0" oninput="updateRangeValue('zThreshold', 'zThresholdValue')">
+                            <div class="text-muted small">当前值: <span id="zThresholdValue">3.0</span></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="overlapRatio" class="form-label">窗口重叠比例:</label>
+                            <input type="range" class="form-range" id="overlapRatio" min="0.0" max="0.9" step="0.1" value="0.5" oninput="updateRangeValue('overlapRatio', 'overlapRatioValue')">
+                            <div class="text-muted small">当前值: <span id="overlapRatioValue">0.5</span></div>
+                        </div>
+
+                        <!-- 检测按钮 -->
+                        <div class="d-grid">
+                            <button type="button" class="btn btn-primary" onclick="startFullSequenceDetection()" id="detectBtn">开始全序列检测</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 结果显示面板 -->
+            <div class="col-lg-8">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0">检测进度与结果</h5>
+                    </div>
+                    <div class="card-body">
+                        <!-- 总体进度 -->
+                        <div id="overallProgressContainer" class="progress-container" style="display: none;">
+                            <h6>总体进度</h6>
+                            <div class="progress mb-2">
+                                <div id="overallProgressBar" class="progress-bar" role="progressbar" style="width: 0%">0%</div>
+                            </div>
+                            <div id="overallProgressText" class="text-center small text-muted">准备中...</div>
+                        </div>
+
+                        <!-- 并行检测进度 -->
+                        <div id="methodProgressContainer" class="mt-3" style="display: none;">
+                            <div class="method-progress">
+                                <h6 class="small">统计方法进度</h6>
+                                <div class="progress mb-1">
+                                    <div id="statisticalProgressBar" class="progress-bar bg-danger" role="progressbar" style="width: 0%">0%</div>
+                                </div>
+                                <div id="statisticalProgressText" class="small text-muted">等待开始...</div>
+                            </div>
+                            
+                            <div class="method-progress">
+                                <h6 class="small">机器学习方法进度</h6>
+                                <div class="progress mb-1">
+                                    <div id="mlProgressBar" class="progress-bar bg-info" role="progressbar" style="width: 0%">0%</div>
+                                </div>
+                                <div id="mlProgressText" class="small text-muted">等待开始...</div>
+                            </div>
+                        </div>
+
+                        <!-- 结果可视化控制 -->
+                        <div id="visualizationControls" class="mt-4" style="display: none;">
+                            <h6>结果可视化</h6>
+                            
+                            <!-- 显示窗口大小设置 -->
+                            <div class="mb-3">
+                                <label for="viewWindowSize" class="form-label">显示窗口大小:</label>
+                                <input type="number" class="form-control" id="viewWindowSize" value="1000" min="100" step="100" onchange="updateVisualization()">
+                            </div>
+
+                            <!-- 窗口位置滑动条 -->
+                            <div class="mb-3">
+                                <label for="viewWindowPosition" class="form-label">窗口位置:</label>
+                                <input type="range" class="form-range" id="viewWindowPosition" min="0" max="100" value="0" step="1" oninput="updateWindowPosition()">
+                                <div class="text-muted small">
+                                    <span>开始</span>
+                                    <span class="float-end">结束</span>
+                                </div>
+                                <div class="text-center mt-1">
+                                    <small class="text-muted">位置: <span id="viewWindowPositionValue">0%</span></small>
+                                </div>
+                            </div>
+
+                            <!-- 图例 -->
+                            <div class="mb-3">
+                                <h6 class="small">图例:</h6>
+                                <div class="d-flex flex-wrap">
+                                    <div class="me-3 mb-2">
+                                        <span class="badge" style="background-color: #36a2eb;">正常数据</span>
+                                    </div>
+                                    <div class="me-3 mb-2">
+                                        <span class="badge" style="background-color: #ff6b6b;">统计方法异常</span>
+                                    </div>
+                                    <div class="me-3 mb-2">
+                                        <span class="badge" style="background-color: #4ecdc4;">机器学习异常</span>
+                                    </div>
+                                    <div class="me-3 mb-2">
+                                        <span class="badge" style="background-color: #ffa726;">两种方法共同检出</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 检测结果图表容器 -->
+                        <div id="chartsContainer"></div>
+
+                        <!-- 统计信息 -->
+                        <div id="statisticsContainer" class="mt-4" style="display: none;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let currentDevice = null;
+        let detectionInProgress = false;
+        let totalDataPoints = 0;
+        let currentChart = null;
+        let progressMonitorInterval = null; // 添加进度监控间隔变量
+
+        // 页面加载时初始化
+        document.addEventListener('DOMContentLoaded', function() {
+            loadDevices();
+        });
+
+        // 更新范围输入值显示
+        function updateRangeValue(inputId, valueId) {
+            const input = document.getElementById(inputId);
+            const valueSpan = document.getElementById(valueId);
+            valueSpan.textContent = input.value;
+        }
+
+        // 更新窗口位置显示
+        function updateWindowPosition() {
+            const position = document.getElementById('viewWindowPosition').value;
+            document.getElementById('viewWindowPositionValue').textContent = position + '%';
+            updateVisualization();
+        }
+
+        // 加载设备列表
+        function loadDevices() {
+            fetch('/get_devices')
+                .then(response => response.json())
+                .then(data => {
+                    const select = document.getElementById('deviceSelect');
+                    select.innerHTML = '<option value="">请选择设备...</option>';
+                    
+                    if (data.success && data.devices.length > 0) {
+                        data.devices.forEach(device => {
+                            const option = document.createElement('option');
+                            option.value = device.name;
+                            option.textContent = device.name;
+                            select.appendChild(option);
+                        });
+                    } else {
+                        const option = document.createElement('option');
+                        option.textContent = '没有找到设备';
+                        option.disabled = true;
+                        select.appendChild(option);
+                    }
+                })
+                .catch(error => {
+                    console.error('加载设备列表失败:', error);
+                });
+        }
+
+        // 分析数据特征
+        function analyzeDataCharacteristics() {
+            const device = document.getElementById('deviceSelect').value;
+            if (!device) {
+                alert('请先选择设备');
+                return;
+            }
+
+            const resultContainer = document.getElementById('characteristicsResult');
+            resultContainer.innerHTML = '<div class="text-muted small">分析中...</div>';
+
+            fetch('/analyze_data_characteristics', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    device: device,
+                    limit: 2000
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    const char = data.characteristics;
+                    resultContainer.innerHTML = `
+                        <div class="alert alert-info small">
+                            <strong>数据特征分析:</strong><br>
+                            类型: ${getDataTypeDescription(char.data_type)}<br>
+                            数据点: ${char.total_points}<br>
+                            变异系数: ${char.coefficient_of_variation.toFixed(3)}<br>
+                            ${char.has_periodicity ? `周期性: 是 (周期: ${char.main_period})` : '周期性: 否'}<br>
+                            <strong>建议参数:</strong><br>
+                            窗口大小: ${char.suggested_window_size}<br>
+                            异常比例: ${char.suggested_contamination}<br>
+                            Z阈值: ${char.suggested_z_threshold}
+                            <button class="btn btn-sm btn-outline-primary mt-1" onclick="applySuggestedParameters(${char.suggested_window_size}, ${char.suggested_contamination}, ${char.suggested_z_threshold})">应用建议参数</button>
+                        </div>
+                    `;
+                } else {
+                    resultContainer.innerHTML = `<div class="text-danger small">分析失败: ${data.error}</div>`;
+                }
+            })
+            .catch(error => {
+                console.error('分析数据特征失败:', error);
+                resultContainer.innerHTML = '<div class="text-danger small">分析失败</div>';
+            });
+        }
+
+        // 获取数据类型描述
+        function getDataTypeDescription(dataType) {
+            const descriptions = {
+                'stable': '稳定型',
+                'volatile': '波动型',
+                'trending': '趋势型',
+                'periodic': '周期型',
+                'normal': '正常型',
+                'insufficient': '数据不足'
+            };
+            return descriptions[dataType] || dataType;
+        }
+
+        // 应用建议参数
+        function applySuggestedParameters(windowSize, contamination, zThreshold) {
+            document.getElementById('windowSize').value = windowSize;
+            document.getElementById('contamination').value = contamination;
+            document.getElementById('zThreshold').value = zThreshold;
+            
+            updateRangeValue('windowSize', 'windowSizeValue');
+            updateRangeValue('contamination', 'contaminationValue');
+            updateRangeValue('zThreshold', 'zThresholdValue');
+        }
+
+        // 开始全序列异常检测
+        function startFullSequenceDetection() {
+            const device = document.getElementById('deviceSelect').value;
+            if (!device) {
+                alert('请选择设备');
+                return;
+            }
+
+            // 修复：检查当前检测状态
+            if (detectionInProgress) {
+                alert('检测正在进行中，请稍候...');
+                return;
+            }
+
+            currentDevice = device;
+            detectionInProgress = true;
+            
+            const detectBtn = document.getElementById('detectBtn');
+            detectBtn.disabled = true;
+            detectBtn.textContent = '检测中...';
+
+            // 显示进度容器
+            document.getElementById('overallProgressContainer').style.display = 'block';
+            document.getElementById('methodProgressContainer').style.display = 'block';
+
+            const params = {
+                device: device,
+                chunk_size: parseInt(document.getElementById('chunkSize').value),
+                window_size: parseInt(document.getElementById('windowSize').value),
+                contamination: parseFloat(document.getElementById('contamination').value),
+                z_threshold: parseFloat(document.getElementById('zThreshold').value),
+                overlap_ratio: parseFloat(document.getElementById('overlapRatio').value)
+            };
+
+            // 启动检测
+            fetch('/start_full_sequence_detection', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(params)
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    totalDataPoints = data.total_data_points;
+                    // 开始监控进度
+                    monitorDetectionProgress();
+                } else {
+                    alert('启动检测失败: ' + data.error);
+                    resetDetectionState();
+                }
+            })
+            .catch(error => {
+                console.error('启动检测失败:', error);
+                alert('启动检测失败: ' + error.message);
+                resetDetectionState();
+            });
+        }
+
+        // 监控检测进度
+        function monitorDetectionProgress() {
+            // 修复：清除之前的监控间隔
+            if (progressMonitorInterval) {
+                clearInterval(progressMonitorInterval);
+            }
+            
+            progressMonitorInterval = setInterval(() => {
+                fetch('/get_detection_progress')
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            updateProgressDisplay(data.progress);
+                            
+                            // 修复：检查检测是否完成
+                            if (data.progress.overall_completed || !data.progress.is_running) {
+                                clearInterval(progressMonitorInterval);
+                                progressMonitorInterval = null;
+                                onDetectionCompleted();
+                            }
+                        }
+                    })
+                    .catch(error => {
+                        console.error('获取进度失败:', error);
+                        // 如果获取进度失败多次，停止监控
+                        clearInterval(progressMonitorInterval);
+                        progressMonitorInterval = null;
+                        resetDetectionState();
+                    });
+            }, 1000);
+        }
+
+        // 更新进度显示
+        function updateProgressDisplay(progress) {
+            // 总体进度
+            const overallPercent = Math.round(progress.overall_progress);
+            document.getElementById('overallProgressBar').style.width = overallPercent + '%';
+            document.getElementById('overallProgressBar').textContent = overallPercent + '%';
+            document.getElementById('overallProgressText').textContent = progress.overall_status;
+
+            // 统计方法进度
+            const statPercent = Math.round(progress.statistical_progress);
+            document.getElementById('statisticalProgressBar').style.width = statPercent + '%';
+            document.getElementById('statisticalProgressBar').textContent = statPercent + '%';
+            document.getElementById('statisticalProgressText').textContent = progress.statistical_status;
+
+            // 机器学习方法进度
+            const mlPercent = Math.round(progress.ml_progress);
+            document.getElementById('mlProgressBar').style.width = mlPercent + '%';
+            document.getElementById('mlProgressBar').textContent = mlPercent + '%';
+            document.getElementById('mlProgressText').textContent = progress.ml_status;
+        }
+
+        // 检测完成处理
+        function onDetectionCompleted() {
+            resetDetectionState();
+            document.getElementById('visualizationControls').style.display = 'block';
+            updateVisualization();
+            showStatistics();
+        }
+
+        // 重置检测状态
+        function resetDetectionState() {
+            detectionInProgress = false;
+            const detectBtn = document.getElementById('detectBtn');
+            detectBtn.disabled = false;
+            detectBtn.textContent = '开始全序列检测';
+            
+            // 修复：清除进度监控间隔
+            if (progressMonitorInterval) {
+                clearInterval(progressMonitorInterval);
+                progressMonitorInterval = null;
+            }
+        }
+
+        // 页面卸载时清理资源
+        window.addEventListener('beforeunload', function() {
+            if (progressMonitorInterval) {
+                clearInterval(progressMonitorInterval);
+            }
+        });
+
+        // 更新可视化
+        function updateVisualization() {
+            if (!currentDevice) return;
+
+            const windowSize = parseInt(document.getElementById('viewWindowSize').value);
+            const position = parseInt(document.getElementById('viewWindowPosition').value);
+
+            // 计算窗口开始位置
+            const windowStart = Math.floor((totalDataPoints * position) / 100);
+
+            fetch('/get_detection_results_window', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    device: currentDevice,
+                    window_start: windowStart,
+                    window_size: windowSize
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    displayResultChart(data.result);
+                } else {
+                    console.error('获取结果窗口失败:', data.error);
+                }
+            })
+            .catch(error => {
+                console.error('获取结果窗口失败:', error);
+            });
+        }
+
+        // 显示结果图表
+        function displayResultChart(result) {
+            const chartsContainer = document.getElementById('chartsContainer');
+            chartsContainer.innerHTML = '';
+
+            const chartDiv = document.createElement('div');
+            chartDiv.className = 'chart-container';
+            chartDiv.innerHTML = `
+                <h6>${currentDevice} - 异常检测结果</h6>
+                <canvas id="resultChart"></canvas>
+            `;
+            chartsContainer.appendChild(chartDiv);
+
+            createAnomalyChart('resultChart', result);
+        }
+
+        // 创建异常检测图表
+        function createAnomalyChart(canvasId, result) {
+            if (currentChart) {
+                currentChart.destroy();
+            }
+
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            
+            // 准备数据点
+            const normalPoints = [];
+            const statisticalAnomalies = [];
+            const mlAnomalies = [];
+            const bothAnomalies = [];
+
+            result.timestamps.forEach((timestamp, index) => {
+                const point = {
+                    x: new Date(timestamp),
+                    y: result.values[index]
+                };
+
+                const isStatAnomal = result.statistical_flags[index] === 1;
+                const isMlAnomal = result.ml_flags[index] === 1;
+
+                if (isStatAnomal && isMlAnomal) {
+                    bothAnomalies.push(point);
+                } else if (isStatAnomal) {
+                    statisticalAnomalies.push(point);
+                } else if (isMlAnomal) {
+                    mlAnomalies.push(point);
+                } else {
+                    normalPoints.push(point);
+                }
+            });
+
+            currentChart = new Chart(ctx, {
+                type: 'scatter',
+                data: {
+                    datasets: [
+                        {
+                            label: '正常数据',
+                            data: normalPoints,
+                            backgroundColor: '#36a2eb',
+                            borderColor: '#36a2eb',
+                            pointRadius: 0,
+                            showLine: true,
+                            fill: false,
+                            tension: 0,
+                            pointHoverRadius: 4
+                        },
+                        {
+                            label: '统计方法异常',
+                            data: statisticalAnomalies,
+                            backgroundColor: '#ff6b6b',
+                            borderColor: '#ff6b6b',
+                            pointRadius: 4,
+                            showLine: false,
+                            pointHoverRadius: 6
+                        },
+                        {
+                            label: '机器学习异常',
+                            data: mlAnomalies,
+                            backgroundColor: '#4ecdc4',
+                            borderColor: '#4ecdc4',
+                            pointRadius: 4,
+                            showLine: false,
+                            pointHoverRadius: 6
+                        },
+                        {
+                            label: '两种方法共同检出',
+                            data: bothAnomalies,
+                            backgroundColor: '#ffa726',
+                            borderColor: '#ffa726',
+                            pointRadius: 6,
+                            showLine: false,
+                            pointHoverRadius: 8
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        x: {
+                            type: 'time',
+                            time: {
+                                displayFormats: {
+                                    minute: 'HH:mm',
+                                    hour: 'HH:mm',
+                                    day: 'MM-DD'
+                                }
+                            },
+                            title: {
+                                display: true,
+                                text: '时间'
+                            }
+                        },
+                        y: {
+                            title: {
+                                display: true,
+                                text: '数值'
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'top'
+                        },
+                        tooltip: {
+                            callbacks: {
+                                title: function(context) {
+                                    return new Date(context[0].parsed.x).toLocaleString('zh-CN');
+                                },
+                                label: function(context) {
+                                    return `${context.dataset.label}: ${context.parsed.y.toFixed(3)}`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // 显示统计信息
+        function showStatistics() {
+            fetch('/get_detection_statistics', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    device: currentDevice
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    displayStatistics(data.statistics);
+                } else {
+                    console.error('获取统计信息失败:', data.error);
+                }
+            })
+            .catch(error => {
+                console.error('获取统计信息失败:', error);
+            });
+        }
+
+        // 显示统计信息
+        function displayStatistics(stats) {
+            const container = document.getElementById('statisticsContainer');
+            container.style.display = 'block';
+
+            container.innerHTML = `
+                <div class="card">
+                    <div class="card-body">
+                        <h6 class="card-title">检测统计结果</h6>
+                        <div class="row text-center">
+                            <div class="col-md-3">
+                                <div class="border rounded p-2">
+                                    <div class="h4 text-primary">${stats.total_points.toLocaleString()}</div>
+                                    <div class="small text-muted">总数据点</div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="border rounded p-2">
+                                    <div class="h4 text-danger">${stats.statistical_anomalies.toLocaleString()}</div>
+                                    <div class="small text-muted">统计方法异常</div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="border rounded p-2">
+                                    <div class="h4 text-info">${stats.ml_anomalies.toLocaleString()}</div>
+                                    <div class="small text-muted">机器学习异常</div>
+                                </div>
+                            </div>
+                            <div class="col-md-3">
+                                <div class="border rounded p-2">
+                                    <div class="h4 text-warning">${stats.both_anomalies.toLocaleString()}</div>
+                                    <div class="small text-muted">共同检出异常</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mt-3 text-center">
+                            <small class="text-muted">
+                                统计方法异常率: ${((stats.statistical_anomalies / stats.total_points) * 100).toFixed(2)}% | 
+                                机器学习异常率: ${((stats.ml_anomalies / stats.total_points) * 100).toFixed(2)}%
+                            </small>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+    </script>
+</body>
+</html>
