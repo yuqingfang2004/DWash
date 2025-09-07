@@ -1,6 +1,6 @@
 import threading
-from data_manager import test_connection
-from detection_algorithms import AnomalyDetector
+from database.connection import test_connection
+from core.detection_algorithms import HybridAnomalyDetector
 from utils.data_utils import parse_device_value
 from iotdb.utils.IoTDBConstants import TSDataType
 
@@ -10,7 +10,7 @@ def perform_full_sequence_detection(device, chunk_size, window_size, contaminati
     
     session = test_connection()
     if session is None:
-        update_detection_progress(overall_status='IoTDB连接失败', completed=True)
+        update_detection_progress(overall_status='IoTDB连接失败', overall_completed=True)
         return
     
     try:
@@ -32,7 +32,7 @@ def perform_full_sequence_detection(device, chunk_size, window_size, contaminati
                 total_data_points = int(count_field.get_int_value())
         
         if total_data_points == 0:
-            update_detection_progress(overall_status='设备没有数据', completed=True)
+            update_detection_progress(overall_status='设备没有数据', overall_completed=True)
             return
         
         # 计算分块数量
@@ -68,14 +68,14 @@ def perform_full_sequence_detection(device, chunk_size, window_size, contaminati
         ml_thread.join()
         
         # 4. 完成检测
-        update_detection_progress(overall=100, overall_status='检测完成', completed=True)
+        update_detection_progress(overall=100, overall_status='检测完成', overall_completed=True)
         print(f"设备 {device} 异常检测完成")
         
     except Exception as e:
         print(f"检测异常: {e}")
         import traceback
         traceback.print_exc()
-        update_detection_progress(overall_status=f'检测失败: {str(e)}', completed=True)
+        update_detection_progress(overall_status=f'检测失败: {str(e)}', overall_completed=True)
     finally:
         session.close()
         # 确保在检测完成后重置运行状态
@@ -191,14 +191,14 @@ def detect_chunks_statistical(device, chunk_size, window_size, z_threshold, over
     # 为每个线程创建独立的数据库连接
     thread_session = test_connection()
     if thread_session is None:
-        update_detection_progress(stat_status='统计方法: 数据库连接失败')
+        update_detection_progress(statistical_status='统计方法: 数据库连接失败')
         return
     
     try:
-        update_detection_progress(stat_status='开始统计方法检测...')
+        update_detection_progress(statistical_status='开始统计方法检测...')
         device_path = f"root.noise_data.{device}"
         
-        detector = AnomalyDetector(window_size=window_size, z_threshold=z_threshold)
+        detector = HybridAnomalyDetector(window_size=window_size, z_threshold=z_threshold)
         
         for chunk_idx in range(total_chunks):
             offset = chunk_idx * chunk_size
@@ -224,11 +224,11 @@ def detect_chunks_statistical(device, chunk_size, window_size, z_threshold, over
             if len(values) == 0:
                 # 更新进度即使没有数据
                 progress = ((chunk_idx + 1) / total_chunks) * 100
-                update_detection_progress(stat_progress=progress, stat_status=f'统计方法: {chunk_idx + 1}/{total_chunks} (无数据)')
+                update_detection_progress(statistical_progress=progress, statistical_status=f'统计方法: {chunk_idx + 1}/{total_chunks} (无数据)')
                 continue
             
             # 统计方法检测
-            anomalies = detector.detect_statistical_anomalies(values, method='modified_zscore')
+            anomalies = detector.stat_detector.detect_modified_zscore(values)
             
             # 批量更新异常标志 - 使用INSERT语句覆盖原有值
             if len(anomalies) > 0:
@@ -244,17 +244,17 @@ def detect_chunks_statistical(device, chunk_size, window_size, z_threshold, over
             
             # 更新进度
             progress = ((chunk_idx + 1) / total_chunks) * 100
-            update_detection_progress(stat_progress=progress, stat_status=f'统计方法: {chunk_idx + 1}/{total_chunks}')
+            update_detection_progress(statistical_progress=progress, statistical_status=f'统计方法: {chunk_idx + 1}/{total_chunks}')
             
             print(f"统计方法完成块 {chunk_idx + 1}/{total_chunks}，数据点: {len(values)}，异常点: {len(anomalies)}")
         
-        update_detection_progress(stat_progress=100, stat_status='统计方法检测完成')
+        update_detection_progress(statistical_progress=100, statistical_status='统计方法检测完成')
         
     except Exception as e:
         print(f"统计方法检测失败: {e}")
         import traceback
         traceback.print_exc()
-        update_detection_progress(stat_status=f'统计方法失败: {str(e)}')
+        update_detection_progress(statistical_status=f'统计方法失败: {str(e)}')
     finally:
         thread_session.close()
 
@@ -272,7 +272,7 @@ def detect_chunks_ml(device, chunk_size, window_size, contamination, overlap_rat
         update_detection_progress(ml_status='开始机器学习检测...')
         device_path = f"root.noise_data.{device}"
         
-        detector = AnomalyDetector(window_size=window_size, contamination=contamination)
+        detector = HybridAnomalyDetector(window_size=window_size, contamination=contamination)
         
         for chunk_idx in range(total_chunks):
             offset = chunk_idx * chunk_size
@@ -302,7 +302,7 @@ def detect_chunks_ml(device, chunk_size, window_size, contamination, overlap_rat
                 continue
             
             # 机器学习方法检测
-            anomalies = detector.detect_ml_anomalies(values)
+            anomalies = detector.ml_detector.detect_isolation_forest(values)
             
             # 批量更新异常标志 - 使用INSERT语句覆盖原有值
             if len(anomalies) > 0:

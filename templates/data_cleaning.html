@@ -246,7 +246,9 @@
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    totalDataPoints = data.total_data_points;
+                    // 修复：从响应中获取总数据点
+                    totalDataPoints = data.total_data_points || 0;
+                    console.log('清洗已启动，总数据点:', totalDataPoints);
                     // 开始监控进度
                     monitorCleaningProgress();
                 } else {
@@ -326,7 +328,13 @@
             const windowSize = parseInt(document.getElementById('viewWindowSize').value);
             const position = parseInt(document.getElementById('viewWindowPosition').value);
 
-            const windowStart = Math.floor((totalDataPoints * position) / 100);
+            // 修复：确保计算出的窗口开始位置不为null或undefined
+            let windowStart = 0;
+            if (totalDataPoints > 0) {
+                windowStart = Math.floor((totalDataPoints * position) / 100);
+            }
+
+            console.log('获取清洗对比数据，窗口开始:', windowStart, '窗口大小:', windowSize);
 
             fetch('/get_cleaning_comparison', {
                 method: 'POST',
@@ -347,10 +355,12 @@
                     showChartLegend();
                 } else {
                     console.error('获取清洗对比数据失败:', data.error);
+                    alert('获取清洗对比数据失败: ' + data.error);
                 }
             })
             .catch(error => {
                 console.error('获取清洗对比数据失败:', error);
+                alert('获取清洗对比数据失败: ' + error.message);
             });
         }
 

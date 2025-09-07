@@ -1,10 +1,11 @@
 from flask import request, jsonify
 import threading
 from datetime import datetime
-from data_manager import test_connection
-from detection_algorithms import AnomalyDetector, analyze_data_characteristics
+from database.connection import test_connection
+from core.detection_algorithms import HybridAnomalyDetector, analyze_data_characteristics
+from core.anomaly_detection import anomaly_detection_service
 from utils.data_utils import convert_to_json_serializable, parse_device_value
-from iotdb.utils.IoTDBConstants import TSDataType
+from config.settings import Config
 import pandas as pd
 
 # 全局变量存储异常检测进度
@@ -24,25 +25,14 @@ detection_progress = {
 }
 detection_progress_lock = threading.Lock()
 
-def update_detection_progress(overall=None, overall_status=None, stat_progress=None, stat_status=None, 
-                            ml_progress=None, ml_status=None, completed=None):
+# 使用全局异常检测服务
+def update_detection_progress(**kwargs):
     """更新异常检测进度"""
     global detection_progress
     with detection_progress_lock:
-        if overall is not None:
-            detection_progress['overall_progress'] = overall
-        if overall_status is not None:
-            detection_progress['overall_status'] = overall_status
-        if stat_progress is not None:
-            detection_progress['statistical_progress'] = stat_progress
-        if stat_status is not None:
-            detection_progress['statistical_status'] = stat_status
-        if ml_progress is not None:
-            detection_progress['ml_progress'] = ml_progress
-        if ml_status is not None:
-            detection_progress['ml_status'] = ml_status
-        if completed is not None:
-            detection_progress['overall_completed'] = completed
+        for key, value in kwargs.items():
+            if key in detection_progress and value is not None:
+                detection_progress[key] = value
 
 def analyze_data_characteristics_route():
     """分析数据特征，为异常检测提供参数建议"""
@@ -54,32 +44,18 @@ def analyze_data_characteristics_route():
         if not device:
             return jsonify({'error': '请选择设备'}), 400
         
-        session = test_connection()
-        if session is None:
-            return jsonify({'error': 'IoTDB连接失败'}), 500
+        characteristics = anomaly_detection_service.analyze_device_characteristics(device, limit)
         
-        try:
-            device_path = f"root.noise_data.{device}"
-            values = _get_device_sample_data(session, device_path, limit)
-            
-            if not values:
-                return jsonify({'error': '设备没有可用数据'}), 400
-            
-            # 分析数据特征
-            characteristics = analyze_data_characteristics(values)
-            
-            return jsonify({
-                'success': True,
-                'device': device,
-                'characteristics': convert_to_json_serializable(characteristics),
-                'sample_size': len(values)
-            })
-            
-        except Exception as e:
-            return jsonify({'error': f'分析数据特征失败: {str(e)}'}), 500
-        finally:
-            session.close()
-            
+        if not characteristics:
+            return jsonify({'error': '设备没有可用数据'}), 400
+        
+        return jsonify({
+            'success': True,
+            'device': device,
+            'characteristics': convert_to_json_serializable(characteristics),
+            'sample_size': limit
+        })
+        
     except Exception as e:
         return jsonify({'error': f'分析失败: {str(e)}'}), 500
 

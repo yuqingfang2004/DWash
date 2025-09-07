@@ -1,46 +1,17 @@
 from flask import request, jsonify
 import threading
 from datetime import datetime
-from data_manager import test_connection
+from database.connection import test_connection
+from core.data_cleaning import data_cleaning_service
 from utils.data_utils import convert_to_json_serializable, parse_device_value
-from iotdb.utils.IoTDBConstants import TSDataType
+from config.settings import Config
 import pandas as pd
 import numpy as np
-from scipy import interpolate
-from sklearn.preprocessing import PolynomialFeatures
-from sklearn.linear_model import LinearRegression
 
-# 全局变量存储数据清洗进度
-cleaning_progress = {
-    'is_running': False,
-    'overall_progress': 0,
-    'overall_status': '未开始',
-    'overall_completed': False,
-    'current_device': None,
-    'total_chunks': 0,
-    'processed_chunks': 0,
-    'point_anomalies_fixed': 0,
-    'segment_anomalies_fixed': 0,
-    'start_time': None
-}
-cleaning_progress_lock = threading.Lock()
-
-def update_cleaning_progress(overall=None, overall_status=None, completed=None, point_fixed=None, segment_fixed=None, processed_chunks=None):
+# 使用全局数据清洗服务
+def update_cleaning_progress(**kwargs):
     """更新数据清洗进度"""
-    global cleaning_progress
-    with cleaning_progress_lock:
-        if overall is not None:
-            cleaning_progress['overall_progress'] = overall
-        if overall_status is not None:
-            cleaning_progress['overall_status'] = overall_status
-        if completed is not None:
-            cleaning_progress['overall_completed'] = completed
-        if point_fixed is not None:
-            cleaning_progress['point_anomalies_fixed'] += point_fixed
-        if segment_fixed is not None:
-            cleaning_progress['segment_anomalies_fixed'] += segment_fixed
-        if processed_chunks is not None:
-            cleaning_progress['processed_chunks'] = processed_chunks
+    data_cleaning_service.update_progress(**kwargs)
 
 def start_data_cleaning():
     """启动数据清洗"""
@@ -57,66 +28,31 @@ def start_data_cleaning():
         if not (1000 <= chunk_size <= 20000):
             return jsonify({'error': '数据块大小应在1000-20000之间'}), 400
         
-        global cleaning_progress
-        with cleaning_progress_lock:
-            if cleaning_progress['is_running']:
-                return jsonify({'error': '数据清洗正在进行中，请稍候'}), 400
-            
-            # 重置清洗进度
-            cleaning_progress = {
-                'is_running': True,
-                'overall_progress': 0,
-                'overall_status': '正在准备...',
-                'overall_completed': False,
-                'current_device': device,
-                'total_chunks': 0,
-                'processed_chunks': 0,
-                'point_anomalies_fixed': 0,
-                'segment_anomalies_fixed': 0,
-                'start_time': datetime.now()
-            }
+        success, message = data_cleaning_service.start_cleaning(
+            device, chunk_size, window_size, polynomial_degree
+        )
         
-        # 启动后台清洗任务
-        def cleaning_task():
-            try:
-                from api.cleaning_engine import perform_data_cleaning
-                perform_data_cleaning(device, chunk_size, window_size, polynomial_degree)
-            except Exception as e:
-                print(f"清洗任务异常: {e}")
-                update_cleaning_progress(overall_status=f'清洗失败: {str(e)}', completed=True)
-            finally:
-                with cleaning_progress_lock:
-                    cleaning_progress['is_running'] = False
-        
-        thread = threading.Thread(target=cleaning_task)
-        thread.daemon = True
-        thread.start()
-        
-        # 获取总数据量
-        total_data_points = _get_device_total_count(device)
-        
-        return jsonify({
-            'success': True,
-            'message': '数据清洗已启动',
-            'total_data_points': total_data_points
-        })
+        if success:
+            # 获取总数据量
+            total_data_points = _get_device_total_count(device)
+            return jsonify({
+                'success': True,
+                'message': message,
+                'total_data_points': total_data_points
+            })
+        else:
+            return jsonify({'error': message}), 400
         
     except Exception as e:
-        print(f"启动清洗异常: {e}")
-        import traceback
-        traceback.print_exc()
-        with cleaning_progress_lock:
-            cleaning_progress['is_running'] = False
         return jsonify({'error': f'启动清洗失败: {str(e)}'}), 500
 
 def get_cleaning_progress():
     """获取清洗进度"""
-    global cleaning_progress
-    with cleaning_progress_lock:
-        return jsonify({
-            'success': True,
-            'progress': cleaning_progress.copy()
-        })
+    progress = data_cleaning_service.get_progress()
+    return jsonify({
+        'success': True,
+        'progress': progress
+    })
 
 def get_cleaning_comparison():
     """获取清洗前后数据对比"""
@@ -128,6 +64,10 @@ def get_cleaning_comparison():
         
         if not device:
             return jsonify({'error': '请指定设备'}), 400
+        
+        # 修复：确保window_start不为None
+        if window_start is None:
+            window_start = 0
         
         session = test_connection()
         if session is None:
@@ -214,8 +154,18 @@ def _get_cleaning_comparison_data(session, device, window_start, window_size):
     """获取清洗前后对比数据"""
     device_path = f"root.noise_data.{device}"
     
-    # 查询原始数据
-    original_sql = f"SELECT value FROM {device_path} ORDER BY time LIMIT {window_size} OFFSET {window_start}"
+    # 修复：确保window_start是有效的整数
+    window_start = int(window_start) if window_start is not None else 0
+    window_size = int(window_size) if window_size is not None else 1000
+    
+    # 查询原始数据 - 修复SQL语法
+    if window_start > 0:
+        original_sql = f"SELECT value FROM {device_path} ORDER BY time LIMIT {window_size} OFFSET {window_start}"
+    else:
+        original_sql = f"SELECT value FROM {device_path} ORDER BY time LIMIT {window_size}"
+    
+    print(f"执行查询SQL: {original_sql}")
+    
     original_result = session.execute_query_statement(original_sql)
     
     timestamps = []

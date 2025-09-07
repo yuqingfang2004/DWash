@@ -1,6 +1,6 @@
 import threading
 import numpy as np
-from data_manager import test_connection
+from database.connection import test_connection
 from utils.data_utils import parse_device_value
 from iotdb.utils.IoTDBConstants import TSDataType, TSEncoding, Compressor
 from scipy import interpolate
@@ -13,7 +13,7 @@ def perform_data_cleaning(device, chunk_size, window_size, polynomial_degree):
     
     session = test_connection()
     if session is None:
-        update_cleaning_progress(overall_status='IoTDB连接失败', completed=True)
+        update_cleaning_progress(overall_status='IoTDB连接失败', overall_completed=True)
         return
     
     try:
@@ -33,7 +33,7 @@ def perform_data_cleaning(device, chunk_size, window_size, polynomial_degree):
                 total_data_points = int(count_field.get_int_value())
         
         if total_data_points == 0:
-            update_cleaning_progress(overall_status='设备没有数据', completed=True)
+            update_cleaning_progress(overall_status='设备没有数据', overall_completed=True)
             return
         
         # 计算分块数量
@@ -59,7 +59,7 @@ def perform_data_cleaning(device, chunk_size, window_size, polynomial_degree):
                     session.close()
                     session = test_connection()
                     if session is None:
-                        update_cleaning_progress(overall_status='重新连接失败', completed=True)
+                        update_cleaning_progress(overall_status='重新连接失败', overall_completed=True)
                         return
                 
                 offset = chunk_idx * chunk_size
@@ -69,7 +69,7 @@ def perform_data_cleaning(device, chunk_size, window_size, polynomial_degree):
                 
                 if len(chunk_data['timestamps']) == 0:
                     progress = ((chunk_idx + 1) / total_chunks) * 90 + 10
-                    update_cleaning_progress(overall=progress, processed_chunks=chunk_idx + 1)
+                    update_cleaning_progress(overall_progress=progress, processed_chunks=chunk_idx + 1)
                     continue
                 
                 # 分析异常模式并清洗
@@ -83,10 +83,11 @@ def perform_data_cleaning(device, chunk_size, window_size, polynomial_degree):
                 point_anomalies_fixed += point_fixed
                 segment_anomalies_fixed += segment_fixed
                 
-                # 更新进度
+                # 更新进度 - 修复参数名
                 progress = ((chunk_idx + 1) / total_chunks) * 90 + 10
                 update_cleaning_progress(
-                    overall=progress,
+                    overall_progress=progress,
+                    overall_status=f'清洗中... {chunk_idx + 1}/{total_chunks}',
                     processed_chunks=chunk_idx + 1,
                     point_fixed=point_fixed,
                     segment_fixed=segment_fixed
@@ -100,7 +101,11 @@ def perform_data_cleaning(device, chunk_size, window_size, polynomial_degree):
                 continue
         
         # 4. 完成清洗
-        update_cleaning_progress(overall=100, overall_status='清洗完成', completed=True)
+        update_cleaning_progress(
+            overall_progress=100, 
+            overall_status='清洗完成', 
+            overall_completed=True
+        )
         print(f"设备 {device} 数据清洗完成")
         print(f"总计修复：点异常 {point_anomalies_fixed} 个，段异常 {segment_anomalies_fixed} 个")
         
@@ -108,7 +113,7 @@ def perform_data_cleaning(device, chunk_size, window_size, polynomial_degree):
         print(f"清洗异常: {e}")
         import traceback
         traceback.print_exc()
-        update_cleaning_progress(overall_status=f'清洗失败: {str(e)}', completed=True)
+        update_cleaning_progress(overall_status=f'清洗失败: {str(e)}', overall_completed=True)
     finally:
         if session:
             try:
@@ -128,9 +133,9 @@ def _check_connection(session):
 def _create_cleaned_timeseries(session, device):
     """创建清洗后数据的时间序列"""
     try:
-        from data_manager import clean_column_name
+        from core.data_manager import data_manager_service
         
-        clean_col = clean_column_name(device)
+        clean_col = data_manager_service.clean_column_name(device)
         cleaned_path = f"root.noise_data.{clean_col}.cleaned_value"
         
         try:
