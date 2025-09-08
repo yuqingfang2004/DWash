@@ -14,20 +14,6 @@ class StatisticalDetector:
     def __init__(self, z_threshold: float = 3.0):
         self.z_threshold = z_threshold
     
-    def detect_zscore(self, data: np.ndarray) -> List[int]:
-        """Z-Score方法检测异常"""
-        if len(data) < 3:
-            return []
-        
-        mean = np.mean(data)
-        std = np.std(data)
-        if std == 0:
-            return []
-        
-        z_scores = np.abs((data - mean) / std)
-        anomalies = np.where(z_scores > self.z_threshold)[0].tolist()
-        return anomalies
-    
     def detect_modified_zscore(self, data: np.ndarray) -> List[int]:
         """修正Z-Score方法检测异常（基于中位数）"""
         if len(data) < 3:
