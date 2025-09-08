@@ -42,52 +42,6 @@ class StatisticalDetector:
         anomalies = np.where(np.abs(modified_z_scores) > self.z_threshold)[0].tolist()
         return anomalies
     
-    def detect_iqr(self, data: np.ndarray, factor: float = 1.5) -> List[int]:
-        """四分位数方法检测异常"""
-        if len(data) < 4:
-            return []
-        
-        Q1 = np.percentile(data, 25)
-        Q3 = np.percentile(data, 75)
-        IQR = Q3 - Q1
-        if IQR == 0:
-            return []
-        
-        lower_bound = Q1 - factor * IQR
-        upper_bound = Q3 + factor * IQR
-        anomalies = np.where((data < lower_bound) | (data > upper_bound))[0].tolist()
-        return anomalies
-    
-    def detect_grubbs(self, data: np.ndarray, alpha: float = 0.05) -> List[int]:
-        """Grubbs测试检测异常"""
-        if len(data) < 3:
-            return []
-        
-        data = np.array(data)
-        anomalies = []
-        
-        while True:
-            mean = np.mean(data)
-            std = np.std(data)
-            if std == 0:
-                break
-            
-            # 计算Grubbs统计量
-            z_scores = np.abs(data - mean) / std
-            max_z_idx = np.argmax(z_scores)
-            max_z = z_scores[max_z_idx]
-            
-            n = len(data)
-            t_critical = stats.t.ppf(1 - alpha / (2 * n), n - 2)
-            grubbs_critical = ((n - 1) / np.sqrt(n)) * np.sqrt(t_critical**2 / (n - 2 + t_critical**2))
-            
-            if max_z > grubbs_critical:
-                anomalies.append(max_z_idx)
-                data = np.delete(data, max_z_idx)
-            else:
-                break
-        
-        return anomalies
 
 class MachineLearningDetector:
     """机器学习异常检测器"""
@@ -125,34 +79,8 @@ class MachineLearningDetector:
             print(f"孤立森林检测失败: {e}")
             return []
     
-    def detect_dbscan(self, data: np.ndarray, eps: float = 0.5, min_samples: int = 5) -> List[int]:
-        """DBSCAN聚类检测异常"""
-        if len(data) < min_samples * 2:
-            return []
-        
-        try:
-            # 准备特征
-            features = self._prepare_features(data)
-            if features.shape[1] == 0:
-                return []
-            
-            # 标准化特征
-            X_scaled = self.scaler.fit_transform(features)
-            
-            # DBSCAN聚类
-            clustering = DBSCAN(eps=eps, min_samples=min_samples)
-            labels = clustering.fit_predict(X_scaled)
-            
-            # 标签为-1的点被认为是异常
-            anomalies = np.where(labels == -1)[0].tolist()
-            return anomalies
-            
-        except Exception as e:
-            print(f"DBSCAN检测失败: {e}")
-            return []
-    
     def _prepare_features(self, data: np.ndarray) -> np.ndarray:
-        """准备机器学习特征"""
+        """机器学习特征工程"""
         features = []
         
         # 特征1: 原始值
