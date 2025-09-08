@@ -7,7 +7,7 @@ from config.settings import config, Config
 # 导入API模块
 from api.import_api import (
     upload_file, import_data, get_import_progress, 
-    get_file_info, test_db_connection, verify_data
+    get_file_info, test_db_connection
 )
 from api.device_api import (
     get_devices, get_device_data, get_sliding_window_data, get_time_range
@@ -69,9 +69,9 @@ def create_app(config_name=None):
     def test_connection():
         return test_db_connection()
 
-    @app.route('/verify_data', methods=['GET'])
-    def verify():
-        return verify_data()
+    # @app.route('/verify_data', methods=['GET'])
+    # def verify():
+    #     return verify_data()
 
     # 设备数据API路由
     @app.route('/get_devices', methods=['GET'])

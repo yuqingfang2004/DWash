@@ -158,31 +158,31 @@ def test_db_connection():
     else:
         return jsonify({'success': False, 'message': 'IoTDB连接失败'}), 500
 
-def verify_data():
-    """验证数据导入情况"""
-    try:
-        session = test_connection()
-        if session is None:
-            return jsonify({'error': 'IoTDB连接失败'}), 500
+# def verify_data():
+#     """验证数据导入"""
+#     try:
+#         session = test_connection()
+#         if session is None:
+#             return jsonify({'error': 'IoTDB连接失败'}), 500
         
-        try:
-            from database.operations import IoTDBOperations
-            from utils.data_utils import convert_to_json_serializable, parse_device_value
+#         try:
+#             from database.operations import IoTDBOperations
+#             from utils.data_utils import convert_to_json_serializable, parse_device_value
             
-            db_ops = IoTDBOperations()
+#             db_ops = IoTDBOperations()
             
-            # ...existing verification logic...
+#             # ...existing verification logic...
             
-            return jsonify({
-                'success': True,
-                'verification': {'message': '数据验证功能需要进一步实现'}
-            })
+#             return jsonify({
+#                 'success': True,
+#                 'verification': {'message': '数据验证功能需要进一步实现'}
+#             })
             
-        except Exception as e:
-            print(f"验证数据异常: {e}")
-            return jsonify({'error': f'验证数据失败: {str(e)}'}), 500
-        finally:
-            session.close()
+#         except Exception as e:
+#             print(f"验证数据异常: {e}")
+#             return jsonify({'error': f'验证数据失败: {str(e)}'}), 500
+#         finally:
+#             session.close()
             
-    except Exception as e:
-        return jsonify({'error': f'验证失败: {str(e)}'}), 500
+#     except Exception as e:
+#         return jsonify({'error': f'验证失败: {str(e)}'}), 500
